@@ -81,3 +81,5 @@ GitHub 푸시 자동배포를 붙이려면 Vercel 대시보드에서 GitHub 앱 
 - `tests/live_test.py` — 배포 URL 모바일/데스크톱 오류·오버플로·실플레이
 - `tests/protocol_test.py` — 방장↔친구 멀티플레이 프로토콜(전송 계층은 메모리 스텁; WebRTC ICE가 막힌 환경에서도 검증 가능)
 - `tests/features_test.py` — 레벨업·브레이크·리바이·종료
+- `tests/v2_test.py` — 액션 음성·20초 턴 타이머(자동 처리 포함)·채팅(배지·XSS)·소리 토글
+- `tests/live_v2.py` — 배포 URL에서 위 기능·오류·넘칠 검사 + `browser/cute-holdem-v2.png`
