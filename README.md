@@ -3,6 +3,8 @@
 친구들끼리 링크 하나로 즐기는 **귀여운 홀덤 토너먼트** 웹앱.
 설치 없이 브라우저에서 바로 열리고, 방장이 만든 초대 링크를 카톡으로 보내면 친구는 누르기만 하면 됩니다.
 
+**지금 바로:** https://cute-holdem.vercel.app
+
 ## 바로 쓰기
 
 1. **방 만들기** → 시작 칩(10,000 / 20,000 / 50,000)과 브레이크 타임을 고릅니다.
@@ -63,3 +65,12 @@ python3 tests/features_test.py   # 레벨업·브레이크·리바이·종료
 ```
 
 배포는 Vercel 정적 호스팅 (빌드 없음)입니다.
+현재 배포는 Vercel 프로젝트 `chanushito/cute-holdem`에 폴더 업로드(Drop) 방식으로 올라가 있으며,
+GitHub 푸시 자동배포를 붙이려면 Vercel 대시보드에서 GitHub 앱 권한 승인이 한 번 필요합니다.
+
+### 테스트 메모
+- `tests/engine_test.py` — 족보·사이드팟·봇 24핸드 스트레스
+- `tests/test_local.py` — 모바일 UI 전체 플레이(로컬)
+- `tests/live_test.py` — 배포 URL 모바일/데스크톱 오류·오버플로·실플레이
+- `tests/protocol_test.py` — 방장↔친구 멀티플레이 프로토콜(전송 계층은 메모리 스텁; WebRTC ICE가 막힌 환경에서도 검증 가능)
+- `tests/features_test.py` — 레벨업·브레이크·리바이·종료
