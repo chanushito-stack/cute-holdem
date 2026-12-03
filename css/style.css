@@ -133,7 +133,7 @@ input[type="text"]:focus { border-color: var(--mint); box-shadow: 0 0 0 4px rgba
 .lp-info span { font-size: 11px; color: var(--ink-soft); }
 .lp-badge { font-size: 16px; }
 .lp-empty { color: #b3abc4; font-size: 12px; text-align: center; padding: 12px 0; }
-.lobby-buttons { display: flex; flex-direction: column; gap: 8px; }
+.lobby-buttons { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: 0; background: linear-gradient(180deg, rgba(255,255,255,0), #fff 22%); padding: 10px 0 2px; margin-top: -4px; }
 
 .settings-panel { display: flex; flex-direction: column; gap: 12px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -230,7 +230,7 @@ input[type="text"]:focus { border-color: var(--mint); box-shadow: 0 0 0 4px rgba
 /* 좌석 */
 .seat { position: absolute; transform: translate(-50%, -50%); width: 96px; display: flex; flex-direction: column; align-items: center; transition: opacity .2s, transform .2s; }
 .pos-me { left: 50%; top: 88%; }
-.pos-top { left: 50%; top: 14%; }
+.pos-top { left: 50%; top: 15%; }
 .pos-tl { left: 11%; top: 31%; }
 .pos-tr { left: 89%; top: 31%; }
 .pos-bl { left: 17%; top: 72%; }
