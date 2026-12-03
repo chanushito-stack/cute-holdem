@@ -411,6 +411,9 @@
 
     scheduleRunout() {
       const tok = this.gen;
+      // 올인 런아웃: 더 이상 베팅이 없으므로 생존한 홀카드를 바로 공개 (쇼다운과 같은 크게 보기)
+      this.livePlayers().forEach(p => { p.revealed = true; });
+      this.emit();
       const step = () => {
         if (tok !== this.gen) return;
         const order = { preflop: 'flop', flop: 'turn', turn: 'river', river: 'showdown' };
@@ -480,7 +483,7 @@
       this.lastResult = { pot: totalPot, winners, showdown: true };
       winners.forEach(w => this.pushLog(`🏆 ${w.name} +${fmt(w.amount)} (${w.handName})`));
       this.emit();
-      this.scheduleNextHand(5600);
+      this.scheduleNextHand(6500);
     }
 
     endUncontested(winner) {

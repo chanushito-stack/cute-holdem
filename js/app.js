@@ -218,6 +218,7 @@
     });
     S.chat.msgs.push(m);
     if (S.chat.msgs.length > CHAT_MAX) S.chat.msgs.shift();
+    if (!m.sys) seatBubble(m.seat, m.text, m.mine);
     renderChat();
     if (!m.sys && !m.mine && !S.chat.open) {
       S.chat.unread = Math.min(99, S.chat.unread + 1);
@@ -225,6 +226,110 @@
       beep('pop');
     }
     return m;
+  }
+
+  /* ---------- 좌석 말풍선: 채팅을 캐릭터 옆에 4초간 띄움 ---------- */
+  function seatBubble(seat, text, mine) {
+    if (!S.view || !text) return;
+    const layer = $('#seatLayer');
+    if (!layer) return;
+    const target = S.view.players.find(p => p.seat === Number(seat) && (mine ? p.id === S.myId : true));
+    const el = target ? layer.querySelector(`.seat[data-id="${CSS.escape(target.id)}"]`) : null;
+    const box = el && el.querySelector('.chat-pop');
+    if (!box) return;
+    const txt = box.querySelector('.chat-txt');
+    if (txt) txt.textContent = text; else box.textContent = text;
+    if (!placeBubble(el, box)) return;   // 카드·커뮤니티·액션바를 가리지 않고 놓을 자리가 없으면 띄우지 않음
+    box.classList.add('show');
+    clearTimeout(box._t);
+    box._t = setTimeout(() => box.classList.remove('show'), 4000);
+  }
+
+  // 말풍선을 캐릭터 사방(위→옆→아래) 중 아무것도 가리지 않는 자리에 놓는다
+  function placeBubble(seatEl, box) {
+    const av = seatEl.querySelector('.avatar');
+    const feltEl = $('.felt');
+    if (!av || !feltEl) return false;
+    box.classList.remove('show');
+    const s = seatEl.getBoundingClientRect();
+    const a = av.getBoundingClientRect();
+    const felt = feltEl.getBoundingClientRect();
+    const W = box.offsetWidth; const H = box.offsetHeight;
+    if (!W || !H) return false;
+    const gap = 6; const inset = 6;
+    const ax = a.left + a.width / 2; const ay = a.top + a.height / 2;
+    // 테이블 안쪽으로만 밀어 넣기 (모두 화면 좌표)
+    const cx = x => Math.min(Math.max(x, felt.left + inset), Math.max(felt.left + inset, felt.right - inset - W));
+    const cy = y => Math.min(Math.max(y, felt.top + inset), Math.max(felt.top + inset, felt.bottom - inset - H));
+    const cands = [];
+    const add = (dir, x, y) => cands.push([dir, cx(x), cy(y)]);
+    add('above', ax - W / 2, a.top - gap - H);
+    add('right', a.right + gap, ay - H / 2);
+    add('left', a.left - gap - W, ay - H / 2);
+    add('below', ax - W / 2, a.bottom + gap);
+    add('above', a.left - W * 0.25, a.top - gap - H);
+    add('above', a.right - W * 0.75, a.top - gap - H);
+    add('below', a.left - W * 0.25, a.bottom + gap);
+    add('below', a.right - W * 0.75, a.bottom + gap);
+    add('right', a.right + gap, a.top);
+    add('right', a.right + gap, a.bottom - H);
+    add('left', a.left - gap - W, a.top);
+    add('left', a.left - gap - W, a.bottom - H);
+    const blocks = bubbleBlocks(seatEl, box);
+    let best = null;
+    cands.forEach(([dir, l, t], idx) => {
+      const r = { l, t, r: l + W, b: t + H };
+      let bad = 0;
+      blocks.forEach(b => { bad += overlap2(r, b, 1); });
+      const out = Math.max(0, -r.l) + Math.max(0, r.r - window.innerWidth) + Math.max(0, -r.t) + Math.max(0, r.b - window.innerHeight);
+      const loose = Math.max(0, felt.left - r.l) + Math.max(0, r.r - felt.right) + Math.max(0, felt.top - r.t) + Math.max(0, r.b - felt.bottom);
+      const score = (bad + out * 400) * 1000 + loose * 4 + idx;
+      if (!best || score < best.score) best = { dir, l, t, score, bad, out };
+    });
+    if (!best || best.bad > 0 || best.out > 0) return false;
+    box.style.left = Math.round(best.l - s.left) + 'px';
+    box.style.top = Math.round(best.t - s.top) + 'px';
+    box.style.right = 'auto';
+    box.style.bottom = 'auto';
+    // 꼬리가 캐릭터를 정확히 가리키게
+    const tx = Math.min(Math.max(ax - best.l, 14), W - 14);
+    const ty = Math.min(Math.max(ay - best.t, 12), H - 12);
+    box.style.setProperty('--tail-x', Math.round(tx) + 'px');
+    box.style.setProperty('--tail-y', Math.round(ty) + 'px');
+    box.className = 'chat-pop dir-' + best.dir;
+    box._rect = { left: best.l, top: best.t, right: best.l + W, bottom: best.t + H, width: W, height: H };
+    return true;
+  }
+
+  function overlap2(a, b, pad) {
+    const p = pad || 0;
+    const w = Math.min(a.r, b.right + p) - Math.max(a.l, b.left - p);
+    const h = Math.min(a.b, b.bottom + p) - Math.max(a.t, b.top - p);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  function bubbleBlocks(seatEl, box) {
+    const out = [];
+    const add = el => { if (!el) return; const r = el.getBoundingClientRect(); if (r.width && r.height) out.push(r); };
+    $$('#communityRow .card').forEach(add);
+    ['#myCards', '#myHint', '.pot-row', '#actionBar', '.topbar', '#resultToast', '.chat-panel'].forEach(sel => {
+      const e = $(sel);
+      if (e && !e.classList.contains('hidden')) add(e);
+    });
+    $$('.seat').forEach(s => {
+      if (s === seatEl) {
+        add(s.querySelector('.avatar'));
+        add(s.querySelector('.plate'));
+        if (s.classList.contains('reveal')) add(s.querySelector('.reveal-box'));
+        return;
+      }
+      add(s.querySelector('.avatar'));
+      add(s.querySelector('.plate'));
+      if (s.classList.contains('reveal')) add(s.querySelector('.reveal-box'));
+      const cp = s.querySelector('.chat-pop');
+      if (cp && cp.classList.contains('show')) out.push(cp._rect || cp.getBoundingClientRect());
+    });
+    return out;
   }
 
   function renderChat() {
@@ -718,7 +823,9 @@
       <div class="bet"><i class="chip-dot"></i><span></span></div>
       <div class="bubble"></div>
       <div class="allin-badge">ALL-IN</div>
-      <div class="emote-pop"></div>`;
+      <div class="emote-pop"></div>
+      <div class="chat-pop" aria-hidden="true"><span class="chat-txt"></span></div>
+      <div class="reveal-box down"><div class="hand-pill"></div><div class="rcards"></div></div>`;
   }
 
   function renderTable(view) {
@@ -728,7 +835,11 @@
       ((a.seat - mySeat + 6) % 6) - ((b.seat - mySeat + 6) % 6));
     const posList = POSITIONS[ordered.length] || POSITIONS[6];
     const layer = $('#seatLayer');
-    layer.className = 'seat-layer n' + ordered.length;
+    const sd = view.phase === 'showdown' && !!(view.result && view.result.showdown);
+    layer.className = 'seat-layer n' + ordered.length + (sd ? ' sd' : '');
+    const anyOpen = ordered.some(p => p.id !== S.myId && !p.folded && p.cards && p.cards.length >= 2);
+    const feltEl = layer.parentElement;
+    if (feltEl) feltEl.classList.toggle('sd', sd || anyOpen);
 
     // 상단 정보
     const b = view.blinds;
@@ -749,10 +860,15 @@
         layer.appendChild(el);
       }
       const cls = ['seat', 'pos-' + posList[i]];
+      const pos = posList[i];
+      const isWin = sd && view.result && view.result.winners && view.result.winners.some(w => w.id === p.id);
+      // 상대 카드가 공개된 좌석(쇼다운·올인 런아웃): 크게 펼쳐 보여줌
+      const open = p.id !== S.myId && !p.folded && p.cards && p.cards.length >= 2;
       if (p.id === view.actorId) cls.push('active');
       if (p.folded && p.inHand) cls.push('folded');
       if (p.allIn) cls.push('allin');
-      if (view.phase === 'showdown' && view.result && view.result.winners && view.result.winners.some(w => w.id === p.id)) cls.push('winner');
+      if (isWin) cls.push('winner');
+      if (open) cls.push('reveal');
       if (p.chips <= 0) cls.push('away');
       if (p.id === S.myId) cls.push('is-me');
       if (!p.connected) cls.push('offline');
@@ -772,13 +888,32 @@
 
       // 카드 (내 좌석은 아래 큰 카드로 보여줌)
       const cardBox = el.querySelector('.seat-cards');
+      const rbox = el.querySelector('.reveal-box');
+      // 위쪽 좌석은 카드가 화면/중앙을 덮지 않도록 좌석 바깥(위)으로 펼침
+      const boxDir = (pos === 'tl' || pos === 'tr') ? 'up' : 'down';
+      if (rbox.dataset.dir !== boxDir) { rbox.dataset.dir = boxDir; rbox.className = 'reveal-box ' + boxDir; }
       if (p.id === S.myId) { cardBox.innerHTML = ''; }
-      else if (p.cards && p.cards.length) {
-        cardBox.innerHTML = p.cards.map(c => c ? cardHTML(c, 'mini') : '<div class="card back mini"></div>').join('');
-      } else if (p.inHand && !p.folded) {
-        cardBox.innerHTML = '<div class="card back mini"></div><div class="card back mini"></div>';
-      } else {
+      else if (open) {
         cardBox.innerHTML = '';
+        const hn = p.handName || handNameOf(p.cards, view.community);
+        const sig = p.cards.map(c => c.r + c.s).join(',') + '|' + hn + '|' + (isWin ? 1 : 0);
+        if (rbox.dataset.sig !== sig) {
+          rbox.dataset.sig = sig;
+          rbox.querySelector('.rcards').innerHTML = p.cards.slice(0, 2).map(c => cardHTML(c, 'rx')).join('');
+          const pill = rbox.querySelector('.hand-pill');
+          pill.textContent = hn || '';
+          pill.classList.toggle('long', hn.length >= 7);
+          pill.classList.toggle('hidden', !hn);
+        }
+      } else {
+        if (rbox.dataset.sig) { rbox.dataset.sig = ''; rbox.querySelector('.rcards').innerHTML = ''; }
+        if (p.cards && p.cards.length) {
+          cardBox.innerHTML = p.cards.map(c => c ? cardHTML(c, 'mini') : '<div class="card back mini"></div>').join('');
+        } else if (p.inHand && !p.folded) {
+          cardBox.innerHTML = '<div class="card back mini"></div><div class="card back mini"></div>';
+        } else {
+          cardBox.innerHTML = '';
+        }
       }
       // 좌석 타이머 링은 updateTimers()가 매 틱 갱신합니다.
     });
@@ -833,6 +968,13 @@
   function cardHTML(c, cls) {
     const red = c.s === 'h' || c.s === 'd';
     return `<div class="card ${cls || ''} ${red ? 'red' : 'dark'}">${cardInner(c)}</div>`;
+  }
+
+  // 공개된 홀카드 + 현재 보드의 족보명 (런아웃 중에는 보드가 늘 때마다 갱신)
+  function handNameOf(cards, board) {
+    if (!cards || cards.length < 2 || !board || board.length < 3) return '';
+    const ev = Cards.evaluate(cards.slice(0, 2).concat(board));
+    return ev ? ev.name : '';
   }
 
   function hintFor(view) {
