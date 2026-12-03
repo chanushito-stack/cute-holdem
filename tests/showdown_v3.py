@@ -18,7 +18,10 @@ OUT = os.path.join(WS, 'browser')
 SHOTS = os.path.join(ROOT, 'tests', 'shots')
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(SHOTS, exist_ok=True)
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8795
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+LIVE = '--live' in sys.argv
+PORT = int(ARGS[0]) if ARGS else 8795
+BASE = 'https://cute-holdem.vercel.app' if LIVE else f'http://127.0.0.1:{PORT}/'
 
 TEXTS = ['좋아요! 가보자!', '이번 판은 자신 있어요 😆', '체크~ 조용히 갈게요',
          '레이즈! 한번 올려볼까', '카드가 안 따라와요 😢', '한 판 더!']
@@ -133,7 +136,7 @@ def serve():
 
 def boot(pg, w, h):
     pg.set_viewport_size({'width': w, 'height': h})
-    pg.goto(f'http://127.0.0.1:{PORT}/', wait_until='networkidle')
+    pg.goto(BASE, wait_until='networkidle')
     pg.fill('#nickInput', '짜누님')
     pg.click('#btnCreate')
     pg.wait_for_selector('#screenLobby.active', timeout=8000)
@@ -165,8 +168,9 @@ def per_seat_bubbles(pg):
 
 
 def main():
-    threading.Thread(target=serve, daemon=True).start()
-    time.sleep(0.6)
+    if not LIVE:
+        threading.Thread(target=serve, daemon=True).start()
+        time.sleep(0.6)
     out = {'errors': [], 'runs': {}}
     with sync_playwright() as p:
         b = p.chromium.launch()
