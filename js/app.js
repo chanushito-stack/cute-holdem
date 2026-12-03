@@ -290,7 +290,7 @@
       Net.bind(pid, conn);
       conn.send({ t: 'joined', id: pid, code: S.code });
       S.game.pushLog(`${name} 님이 들어왔어요`);
-      if (S.game.running) broadcast();
+      broadcast();
       renderLobby();
     } else if (data.t === 'act') {
       const pid = Net.playerIdOf(conn);
