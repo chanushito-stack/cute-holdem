@@ -57,7 +57,8 @@ def main():
         res['hands'] = sorted(hands)
         res['phase'] = st['phase']
         res['players'] = len(st['players'])
-        res['chips_total'] = sum(p['chips'] for p in st['players']) + st['pot']
+        betting = st['phase'] in ('preflop', 'flop', 'turn', 'river')
+        res['chips_total'] = sum(p['chips'] for p in st['players']) + (st['pot'] if betting else 0)
         res['table_overflow'] = pg.evaluate('document.documentElement.scrollWidth - window.innerWidth')
         res['overflow_body'] = pg.evaluate('document.body.scrollHeight - window.innerHeight')
 
