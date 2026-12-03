@@ -202,6 +202,25 @@ def main():
         }""")
         page.wait_for_timeout(600)
         res['emote_on_host'] = page.evaluate("() => Array.from(document.querySelectorAll('.emote-pop')).some(e => e.classList.contains('go'))")
+
+        # 채팅: 친구 → 방장 / 방장 → 친구 + 배지
+        page.evaluate("""() => {
+            const w = document.querySelector('#gframe').contentWindow;
+            w.__CH.chatOpen(true);
+            w.__CH.chatSend('안녕 방장님!');
+        }""")
+        page.wait_for_timeout(800)
+        res['chat_guest_to_host'] = page.evaluate("() => document.querySelector('#chatList').innerText")
+        res['chat_host_mine'] = page.eval_on_selector_all('#chatList .chat-msg:not(.mine)', 'els => els.length')
+        page.evaluate("""() => {
+            const w = document.querySelector('#gframe').contentWindow;
+            w.__CH.chatOpen(false);
+        }""")
+        page.evaluate("""() => { window.__CH.chatOpen(true); window.__CH.chatSend('어서와!'); window.__CH.chatOpen(false); }""")
+        page.wait_for_timeout(900)
+        res['chat_host_to_guest'] = page.evaluate("() => document.querySelector('#gframe').contentWindow.document.querySelector('#chatList').innerText")
+        res['chat_badge_guest'] = page.evaluate("() => { const b = document.querySelector('#gframe').contentWindow.document.querySelector('#chatBadge'); return b.classList.contains('hidden') ? 'hidden' : b.textContent; }")
+        res['chat_preview'] = page.evaluate("() => document.querySelector('#chatList').innerText")
         page.screenshot(path=os.path.join(OUT, 'mp-table.png'))
         res['errors'] = [e for e in res['errors'] if 'favicon' not in e]
         b.close()

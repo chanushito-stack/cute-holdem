@@ -26,8 +26,13 @@
     role: null, code: '', myId: '', game: null, view: null, viewAt: 0,
     inviteCode: '', startChips: 10000, breakOn: true,
     pushTimer: null, tickTimer: null, emoteTimer: null,
-    lastCommunity: 0, lastMyCards: '', raiseTarget: 0, endShown: false
+    lastCommunity: 0, lastMyCards: '', raiseTarget: 0, endShown: false,
+    lastActionSeq: null, lastResultKey: '', lastBotChatAt: 0,
+    chat: { open: false, unread: 0, msgs: [], seq: 0 }
   };
+
+  const ACTION_WORD = { check: '체크', call: '콜', raise: '레이즈', fold: '폴드', allin: '올인' };
+  const ACTION_SOUND = { check: 'click', call: 'chip', raise: 'chip', fold: 'fold', allin: 'chip' };
 
   /* ================= 아바타 ================= */
   function eyes(x1, y1, x2, y2, r) {
@@ -141,22 +146,205 @@
   }
 
   /* ================= 사운드 ================= */
-  let actx = null;
   function beep(kind) {
     if (!S.sound) return;
-    try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      const o = actx.createOscillator(); const g = actx.createGain();
-      o.connect(g); g.connect(actx.destination);
-      const t = actx.currentTime;
-      const conf = { card: [520, 0.06, 0.05], chip: [760, 0.09, 0.05], win: [880, 0.5, 0.07], click: [420, 0.05, 0.04], fold: [220, 0.12, 0.05] }[kind] || [440, 0.05, 0.03];
-      o.type = kind === 'win' ? 'triangle' : 'sine';
-      o.frequency.setValueAtTime(conf[0], t);
-      if (kind === 'win') { o.frequency.setValueAtTime(conf[0] * 1.5, t + 0.12); o.frequency.setValueAtTime(conf[0] * 2, t + 0.24); }
-      g.gain.setValueAtTime(conf[2], t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + conf[1]);
-      o.start(t); o.stop(t + conf[1] + 0.02);
-    } catch (e) {}
+    Voice.beep(kind);
+  }
+
+  function syncSoundUI() {
+    const b = $('#btnSound');
+    if (b) {
+      b.textContent = S.sound ? '🔊' : '🔇';
+      b.classList.toggle('off', !S.sound);
+      b.setAttribute('aria-pressed', String(S.sound));
+    }
+    const st = $('#soundState');
+    if (st) st.textContent = S.sound ? '켜짐' : '꺼짐';
+  }
+
+  function toggleSound() {
+    S.sound = !S.sound;
+    Voice.enabled = S.sound;
+    savePrefs();
+    syncSoundUI();
+    if (S.sound) { Voice.unlock(); beep('click'); toast('소리 켜짐 🔊'); }
+    else toast('소리 꺼짐 🔇');
+  }
+
+  /* ================= 액션 음성/효과음 ================= */
+  function handleActionEvent(view) {
+    const ev = view.actionEvent;
+    if (!ev || typeof ev.seq !== 'number') return;
+    if (S.lastActionSeq === null) { S.lastActionSeq = ev.seq; return; }
+    if (ev.seq === S.lastActionSeq) return;
+    S.lastActionSeq = ev.seq;
+    const word = ACTION_WORD[ev.kind];
+    if (word) Voice.speak(word);
+    beep(ACTION_SOUND[ev.kind] || 'chip');
+    if (S.role === 'host' || S.role === 'solo') {
+      const p = view.players.find(x => x.id === ev.id);
+      if (p && p.isBot && Math.random() < 0.32) {
+        setTimeout(() => botSay(ev.kind, p.id), 700 + Math.random() * 900);
+      }
+    }
+  }
+
+  /* ================= 채팅 ================= */
+  const CHAT_MAX = 80;
+  const QUICK_PHRASES = ['ㅋㅋㅋ', '좋아요!', '가보자!', '폴드할게요', '운 좋네요 😆', '한 판 더!'];
+  const BOT_LINES = {
+    check: ['체크~', '조용히 갈게요', '눈치 보는 중 👀', '여기서 한 번 쉬어갈게요'],
+    call: ['콜!', '따라갈게요~', '좋아, 콜이야', '같이 가보죠'],
+    raise: ['한번 올려볼까!', '긴장되는데?', '레이즈! 😎', '슬슬 올려볼게요'],
+    allin: ['올인! 간다!', '다 걸었어!', '와아 올인이다', '한 방에 가죠 🚀'],
+    fold: ['아쉽다아…', '이번엔 패스!', '다음에 갈게요', '카드가 안 따라와요 😢'],
+    win: ['히히 내가 먹었어!', '고마워요 🍀', '운이 좋았네~', '한 잔 하세요 🥤'],
+    idle: ['즐거워~', '집중집중', '이거 재밌다', '카드 잘 나오길 🍀']
+  };
+
+  function safeIncoming(msg) {
+    if (!msg || typeof msg.text !== 'string') return null;
+    const text = msg.text.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!text) return null;
+    if (msg.sys) return { sys: true, name: '', text };
+    return { name: String(msg.name || '친구').slice(0, 10), seat: Number(msg.seat) || 0, text };
+  }
+
+  function chatAdd(raw) {
+    const msg = safeIncoming(raw);
+    if (!msg) return null;
+    const m = Object.assign({ id: 'c' + (++S.chat.seq), at: Date.now(), mine: false, sys: false }, msg, {
+      mine: !!raw.mine, sys: !!msg.sys
+    });
+    S.chat.msgs.push(m);
+    if (S.chat.msgs.length > CHAT_MAX) S.chat.msgs.shift();
+    renderChat();
+    if (!m.sys && !m.mine && !S.chat.open) {
+      S.chat.unread = Math.min(99, S.chat.unread + 1);
+      renderChatBadge();
+      beep('pop');
+    }
+    return m;
+  }
+
+  function renderChat() {
+    const list = $('#chatList');
+    if (!list) return;
+    list.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    S.chat.msgs.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'chat-msg' + (m.mine ? ' mine' : '') + (m.sys ? ' sys' : '');
+      if (!m.sys) {
+        const who = document.createElement('span');
+        who.className = 'chat-who';
+        who.textContent = m.name + (m.mine ? ' · 나' : '');
+        row.appendChild(who);
+      }
+      const body = document.createElement('span');
+      body.className = 'chat-text';
+      body.textContent = m.text;
+      row.appendChild(body);
+      frag.appendChild(row);
+    });
+    list.appendChild(frag);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function renderChatBadge() {
+    const b = $('#chatBadge');
+    if (!b) return;
+    if (S.chat.unread > 0) {
+      b.textContent = S.chat.unread > 9 ? '9+' : String(S.chat.unread);
+      b.classList.remove('hidden');
+    } else b.classList.add('hidden');
+  }
+
+  function renderQuickPhrases() {
+    const row = $('#chatQuick');
+    if (!row) return;
+    row.innerHTML = '';
+    QUICK_PHRASES.forEach(text => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.onclick = () => { chatSendText(text); };
+      row.appendChild(b);
+    });
+  }
+
+  function chatOpen(open) {
+    S.chat.open = !!open;
+    const panel = $('#chatPanel');
+    if (!panel) return;
+    panel.classList.toggle('hidden', !open);
+    const btn = $('#btnChat');
+    if (btn) btn.setAttribute('aria-expanded', String(!!open));
+    if (open) {
+      S.chat.unread = 0;
+      renderChatBadge();
+      if (!S.chat.msgs.length) chatAdd({ sys: true, text: '💬 테이블에 인사 한마디 남겨보세요!' });
+      renderChat();
+      beep('click');
+    } else {
+      const i = $('#chatInput');
+      if (i) i.blur();
+    }
+  }
+
+  function hostChatBroadcast(msg, fromId) {
+    if (!S.game) return;
+    S.game.players.forEach(p => {
+      if (p.id === fromId || p.isBot) return;
+      if (Net.conns.has(p.id)) Net.sendTo(p.id, { t: 'chat', msg });
+    });
+  }
+
+  /** 방장: 친구가 보낸 채팅 검수 후 전체에 중계 */
+  function hostChatReceive(raw, fromId) {
+    const clean = safeIncoming(raw);
+    if (!clean || clean.sys) return;
+    const p = fromId && S.game ? S.game.byId(fromId) : null;
+    const msg = { name: p ? p.name : clean.name, seat: p ? p.seat : clean.seat, text: clean.text };
+    chatAdd(msg);
+    hostChatBroadcast(msg, fromId);
+  }
+
+  function hostSystemChat(text) {
+    if (chatAdd({ sys: true, text })) {
+      if (S.game) S.game.players.forEach(p => {
+        if (!p.isBot && p.id !== S.myId && Net.conns.has(p.id)) Net.sendTo(p.id, { t: 'chat', msg: { sys: true, text } });
+      });
+    }
+  }
+
+  function botSay(kind, id) {
+    if (!S.game || (S.role !== 'host' && S.role !== 'solo')) return;
+    const now = Date.now();
+    if (now - S.lastBotChatAt < 5200) return;
+    const bots = S.game.players.filter(p => p.isBot);
+    if (!bots.length) return;
+    const p = (id && bots.find(b => b.id === id)) || bots[Math.floor(Math.random() * bots.length)];
+    const lines = BOT_LINES[kind] || BOT_LINES.idle;
+    const text = lines[Math.floor(Math.random() * lines.length)];
+    S.lastBotChatAt = now;
+    const msg = { name: p.name, seat: p.seat, text };
+    chatAdd(Object.assign({}, msg, { mine: false }));
+    hostChatBroadcast(msg, p.id);
+  }
+
+  function chatSendText(raw) {
+    const clean = safeIncoming({ text: raw });
+    if (!clean || !S.view) return false;
+    const meP = S.view.players.find(p => p.id === S.myId);
+    const name = (meP && meP.name) || S.nick || '나';
+    const seat = (S.view.me && S.view.me.seat) || 0;
+    const msg = { name, seat, text: clean.text };
+    chatAdd(Object.assign({}, msg, { mine: true }));
+    beep('pop');
+    if (S.role === 'guest') Net.sendGuest({ t: 'chat', msg });
+    else if (S.role === 'host' || S.role === 'solo') hostChatBroadcast(msg, S.myId);
+    return true;
   }
 
   /* ================= 화면 ================= */
@@ -290,6 +478,7 @@
       Net.bind(pid, conn);
       conn.send({ t: 'joined', id: pid, code: S.code });
       S.game.pushLog(`${name} 님이 들어왔어요`);
+      hostSystemChat(`${name} 님이 들어왔어요 👋`);
       broadcast();
       renderLobby();
     } else if (data.t === 'act') {
@@ -301,6 +490,9 @@
       if (!p) return;
       showEmote(p.seat, data.emoji);
       S.game.players.forEach(x => { if (!x.isBot && x.id !== S.myId) Net.sendTo(x.id, { t: 'emote', seat: p.seat, emoji: data.emoji }); });
+    } else if (data.t === 'chat') {
+      const pid = Net.playerIdOf(conn);
+      hostChatReceive(data.msg, pid);
     } else if (data.t === 'rebuy') {
       const pid = Net.playerIdOf(conn);
       const r = S.game.rebuy(pid);
@@ -329,6 +521,8 @@
       applyView(data);
     } else if (data.t === 'emote') {
       showEmote(data.seat, data.emoji);
+    } else if (data.t === 'chat') {
+      chatAdd(Object.assign({}, data.msg, { mine: false }));
     } else if (data.t === 'rejected') {
       toast(data.msg || '입장할 수 없어요', 3500);
       leaveRoom();
@@ -365,6 +559,7 @@
     S.view = view;
     S.viewAt = performance.now();
     if (view.roomCode && !S.code) S.code = view.roomCode;
+    handleActionEvent(view);
 
     const playing = view.phase !== 'idle';
     if (S.screen === 'lobby') {
@@ -385,7 +580,14 @@
         rt.textContent = `🏆 ${head}${ws[0].handName ? ' · ' + ws[0].handName : ''}`;
         rt.classList.remove('hidden');
       }
-      if (key !== S.lastResultKey) { S.lastResultKey = key; beep('win'); }
+      if (key !== S.lastResultKey) {
+        S.lastResultKey = key;
+        beep('win');
+        const winP = view.players.find(p => p.id === view.result.winners[0].id);
+        if (winP && winP.isBot && (S.role === 'host' || S.role === 'solo') && Math.random() < 0.45) {
+          setTimeout(() => botSay('win', winP.id), 900 + Math.random() * 700);
+        }
+      }
     } else {
       const rt = $('#resultToast');
       if (rt) rt.classList.add('hidden');
@@ -475,6 +677,9 @@
   function startGame() {
     if (!S.game) return;
     if (S.game.players.length < 2) { toast('2명 이상이어야 시작할 수 있어요'); return; }
+    Voice.unlock();
+    S.lastActionSeq = null;
+    S.lastResultKey = '';
     showScreen('table');
     renderTable(S.game.buildView(S.myId));
     S.game.start();
@@ -485,6 +690,12 @@
     try { Net.close(); } catch (e) {}
     S.game = null; S.view = null; S.role = null; S.code = ''; S.myId = '';
     S.endShown = false;
+    S.lastActionSeq = null;
+    S.lastResultKey = '';
+    S.chat = { open: false, unread: 0, msgs: [], seq: 0 };
+    chatOpen(false);
+    renderChatBadge();
+    renderChat();
     showScreen('home');
     renderAvatarGrid();
   }
@@ -496,6 +707,7 @@
       <div class="avatar-wrap">
         <div class="avatar">${avatarSVG(p.avatar)}</div>
         <span class="ring" aria-hidden="true"></span>
+        <span class="turn-num" aria-hidden="true"></span>
         <span class="crown">👑</span>
         <span class="dealer">D</span>
       </div>
@@ -568,13 +780,7 @@
       } else {
         cardBox.innerHTML = '';
       }
-      // 좌석 타이머 링
-      const ring = el.querySelector('.ring');
-      if (p.id === view.actorId && view.turnLeft > 0) {
-        const pct = clamp((view.turnLeft - elapsed()) / 30000 * 100, 0, 100);
-        ring.style.background = `conic-gradient(var(--mint-deep) ${pct}%, rgba(255,255,255,.25) 0)`;
-        ring.classList.add('run');
-      } else ring.classList.remove('run');
+      // 좌석 타이머 링은 updateTimers()가 매 틱 갱신합니다.
     });
     Array.from(layer.children).forEach(el => { if (!keep.has(el.dataset.id)) el.remove(); });
 
@@ -683,7 +889,7 @@
       else c.textContent = '콜 ' + fmt(L.callAmount);
       r.textContent = view.currentBet === 0 ? '벳' : '레이즈';
       r.disabled = !L.raise;
-      turnLine.innerHTML = `<span class="my-turn">내 차례!</span> <span id="turnCount">30</span>초`;
+      turnLine.innerHTML = `<span class="my-turn">내 차례!</span> <span id="turnCount">${Math.round((view.turnMs || 20000) / 1000)}</span>초`;
     } else {
       f.disabled = true; c.disabled = true; r.disabled = true;
       f.textContent = '폴드';
@@ -791,8 +997,43 @@
       $('#breakBanner').classList.add('hidden');
     }
 
+    /* ---- 20초 턴 타이머 (하단 진행 바 + 숫자 / 좌석 배지) ---- */
+    const total = v.turnMs || 20000;
+    const left = v.actorId ? Math.max(0, (v.turnLeft || 0) - e) : 0;
+    const sec = Math.ceil(left / 1000);
+    const warn = !!v.actorId && left <= 5000;
+
+    const meter = $('#turnMeter'), fill = $('#turnMeterFill'), num = $('#turnMeterNum');
+    if (meter && fill && num) {
+      const show = !!v.actorId && left > 0;
+      meter.classList.toggle('hidden', !show);
+      if (show) {
+        fill.style.width = clamp(left / total * 100, 0, 100) + '%';
+        num.textContent = sec + 's';
+        meter.classList.toggle('mine', !!(v.me && v.me.isTurn));
+        meter.classList.toggle('warn', warn);
+      }
+    }
+
     const tc = $('#turnCount');
-    if (tc && v.me && v.me.isTurn) tc.textContent = String(Math.max(0, Math.ceil((v.turnLeft - e) / 1000)));
+    if (tc && v.me && v.me.isTurn) tc.textContent = String(sec);
+
+    $$('.seat').forEach(el => {
+      const ring = el.querySelector('.ring');
+      const numEl = el.querySelector('.turn-num');
+      const active = !!v.actorId && el.dataset.id === v.actorId && left > 0;
+      el.classList.toggle('warn', active && warn);
+      if (!ring) return;
+      if (active) {
+        const pct = clamp(left / total * 100, 0, 100);
+        ring.style.background = `conic-gradient(${warn ? '#ff7ba3' : 'var(--mint-deep)'} ${pct}%, rgba(255,255,255,.25) 0)`;
+        ring.classList.add('run');
+      } else ring.classList.remove('run');
+      if (numEl) {
+        if (active) { numEl.textContent = sec + 's'; numEl.classList.add('show'); }
+        else numEl.classList.remove('show');
+      }
+    });
 
     if (v.me && v.me.isTurn) {
       const btn = $('#btnCall');
@@ -860,6 +1101,13 @@
       S.sound = localStorage.getItem('mh_sound') !== '0';
     } catch (e) {}
     if (!AVATARS.includes(S.avatar)) S.avatar = 'bear';
+    Voice.enabled = S.sound;
+    syncSoundUI();
+
+    // 첫 터치/키 입력에서 iOS 오디오 잠금 해제
+    const unlockAudio = () => { Voice.unlock(); };
+    ['pointerdown', 'touchstart', 'keydown'].forEach(t =>
+      document.addEventListener(t, unlockAudio, { once: true, passive: true }));
 
     $('#nickInput').value = S.nick;
     renderAvatarGrid();
@@ -933,11 +1181,7 @@
     $('#btnMenu').onclick = () => $('#menuModal').classList.remove('hidden');
     $('#menuClose').onclick = () => $('#menuModal').classList.add('hidden');
     $('#menuRules').onclick = () => { $('#menuModal').classList.add('hidden'); openRules(); };
-    $('#menuSound').onclick = () => {
-      S.sound = !S.sound; savePrefs();
-      $('#soundState').textContent = S.sound ? '켜짐' : '꺼짐';
-      if (S.sound) beep('click');
-    };
+    $('#menuSound').onclick = () => { toggleSound(); };
     $('#menuCopy').onclick = () => { $('#menuModal').classList.add('hidden'); copyLink(); };
     $('#menuInvite').onclick = async () => {
       const text = `몽글 홀덤 같이 해요! 🃏\n${inviteLink()}`;
@@ -948,6 +1192,17 @@
     $('#btnRules').onclick = openRules;
     $('#rulesClose').onclick = () => $('#rulesModal').classList.add('hidden');
     $('#btnEmote').onclick = openEmoteRow;
+    $('#btnSound').onclick = toggleSound;
+    $('#btnChat').onclick = () => { Voice.unlock(); chatOpen(!S.chat.open); };
+    $('#chatClose').onclick = () => chatOpen(false);
+    $('#chatSend').onclick = () => { if (chatSendText($('#chatInput').value)) $('#chatInput').value = ''; };
+    $('#chatInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (chatSendText($('#chatInput').value)) $('#chatInput').value = '';
+      }
+    });
+    renderQuickPhrases();
     bindActionButtons();
     $('#raiseClose').onclick = closeRaise;
     $('#sheetBackdrop').onclick = closeRaise;
@@ -982,6 +1237,16 @@
       state: () => S.view,
       act: (a, amt) => doAction(a, amt),
       addBot, startGame, createRoom, joinRoom, addBots: (n) => { for (let i = 0; i < n; i++) addBot(); },
+      chat: S.chat,
+      getChat: () => S.chat,
+      chatSend: chatSendText,
+      chatOpen,
+      chatReceive: (m) => chatAdd(m),
+      chatBot: (kind, id) => botSay(kind, id),
+      voiceLog: () => Voice.log,
+      voiceEnabled: () => S.sound,
+      toggleSound,
+      startSolo,
       fast: () => { /* 봇 대기 시간 단축 */ }
     };
   }

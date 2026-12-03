@@ -3,7 +3,7 @@
   'use strict';
 
   const LEVEL_MS = 6 * 60 * 1000;
-  const TURN_MS = 30 * 1000;
+  const TURN_MS = 20 * 1000;
   const BREAK_MS = 5 * 60 * 1000;
 
   // WPL 기본 구조 Lv.1~18 (블라인드 SB/BB, 앤티 = BB의 10%)
@@ -85,6 +85,8 @@
       this.gen = 0;
       this.timers = [];
       this.clock = null;
+      this.actionSeq = 0;
+      this.lastActionEvent = null;
     }
 
     /* ---------- 플레이어 ---------- */
@@ -316,18 +318,22 @@
       if (!p || this.actorId !== id || !this.canAct(p)) return false;
       const toCall = this.toCall(p);
 
+      let kind = null;
       if (action === 'fold') {
+        kind = 'fold';
         p.folded = true; p.lastAction = '폴드';
         this.acted.add(p.id);
         this.pushLog(`${p.name} 폴드`);
       } else if (action === 'check') {
         if (toCall > 0) return this.act(id, 'fold');
+        kind = 'check';
         p.lastAction = '체크'; this.acted.add(p.id);
         this.pushLog(`${p.name} 체크`);
       } else if (action === 'call') {
         const amt = Math.min(toCall, p.chips);
         p.chips -= amt; p.bet += amt; p.committed += amt;
         if (p.chips === 0) p.allIn = true;
+        kind = p.allIn ? 'allin' : 'call';
         p.lastAction = p.allIn ? '올인' : '콜';
         this.acted.add(p.id);
         this.pushLog(`${p.name} ${p.allIn ? '올인 ' : '콜 '}${fmt(amt)}`);
@@ -343,6 +349,7 @@
         const prevBet = this.currentBet;
         p.chips -= delta; p.bet += delta; p.committed += delta;
         if (p.chips === 0) p.allIn = true;
+        kind = isAllIn ? 'allin' : 'raise';
         p.lastAction = isAllIn ? '올인' : '레이즈 ' + fmt(target);
         if (target > prevBet) {
           this.lastRaiseSize = Math.max(this.lastRaiseSize, target - prevBet);
@@ -355,6 +362,8 @@
         this.pushLog(`${p.name} ${isAllIn ? '올인' : '레이즈'} ${fmt(target)}`);
       } else return false;
 
+      this.actionSeq++;
+      this.lastActionEvent = { seq: this.actionSeq, id: p.id, name: p.name, seat: p.seat, kind: kind || 'check', amount: Number(amount) || 0 };
       this.actorId = null; this.deadline = 0;
       this.emit();
 
@@ -539,6 +548,8 @@
         phase: this.phase, handNo: this.handNo, level: this.level,
         levelEndsIn: this.levelEndsAt ? Math.max(0, this.levelEndsAt - now) : 0,
         turnLeft: this.deadline ? Math.max(0, this.deadline - now) : 0,
+        turnMs: TURN_MS,
+        actionEvent: this.lastActionEvent,
         breakOn: this.breakEnabled,
         breakLeft: Math.max(0, this.breakUntil - now),
         breakAt: this.breakEnabled ? this.nextBreakAt : 0,
